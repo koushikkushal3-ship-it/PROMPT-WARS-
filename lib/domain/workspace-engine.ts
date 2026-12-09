@@ -19,6 +19,7 @@ import {
   createRequestSchema,
   fieldReportInputSchema,
   missionReceiptSchema,
+  missionTransitionSchema,
   updateRoadSchema,
   updateSupplyLotSchema,
   updateVehicleSchema,
@@ -121,6 +122,18 @@ export function approvePlan(
     plan.status = "expired";
     throw new DomainError(`Plan ${plan.id} expired at ${plan.expiresAt}.`, 409);
   }
+
+  // Rebuild assignments from current evidence before reserving anything from a client-held proposal.
+  const expected = generateDeterministicPlan(next, { planId: plan.id, supersedePlanId: next.activePlanId ?? undefined });
+  if (plan.missions.length !== expected.missions.length || expected.missions.some((mission, index) => {
+    const submitted = plan.missions[index];
+    return (Object.keys(mission) as (keyof Mission)[]).some(
+      key => JSON.stringify(submitted[key]) !== JSON.stringify(mission[key])
+    );
+  })) {
+    throw new DomainError("Assignments changed. Generate and review a new plan.", 409);
+  }
+  plan.missions = expected.missions;
 
   // Revalidate stock & vehicle capacity before committing reservations
   const tempLotAvail = new Map<string, number>();
@@ -402,6 +415,9 @@ export function updateVehicle(
   if (!veh) {
     throw new DomainError(`Vehicle ${params.vehicleId} not found.`, 404);
   }
+  if (params.currentNodeId && !next.nodes.some(node => node.id === params.currentNodeId)) {
+    throw new DomainError("Vehicle location must reference a known network node.");
+  }
   const prev = { status: veh.status, currentNodeId: veh.currentNodeId, capacityKg: veh.capacityKg };
   if (params.currentNodeId !== undefined) veh.currentNodeId = params.currentNodeId;
   if (params.capacityKg !== undefined) veh.capacityKg = params.capacityKg;
@@ -624,6 +640,7 @@ export function transitionMission(
     exceptionReason?: string;
   }
 ): OperationWorkspace {
+  missionTransitionSchema.parse(params);
   const next = cloneWorkspace(ws);
   const mission = next.missions.find((m) => m.id === params.missionId);
   if (!mission) {

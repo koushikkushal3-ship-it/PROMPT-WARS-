@@ -46,6 +46,7 @@ export function FieldIntakeModal({
   const [error, setError] = useState<string | null>(null);
   const [vehicleUnavailableConfirmed, setVehicleUnavailableConfirmed] = useState(false);
 
+  const extractionVersion = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -76,21 +77,28 @@ export function FieldIntakeModal({
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
+      extractionVersion.current += 1;
       prevFocus?.focus();
     };
   }, [isOpen]);
 
   if (!isOpen) return null;
 
-  function updateMessage(message: string) {
-    setRawMessage(message);
+  function invalidateExtraction() {
+    extractionVersion.current += 1;
     setProposal(null);
     setExtraction(null);
     setVehicleUnavailableConfirmed(false);
   }
 
+  function updateMessage(message: string) {
+    invalidateExtraction();
+    setRawMessage(message);
+  }
+
   async function handleExtract(e: React.FormEvent) {
     e.preventDefault();
+    const version = ++extractionVersion.current;
     setExtracting(true);
     setError(null);
     try {
@@ -103,10 +111,11 @@ export function FieldIntakeModal({
       if (!res.ok) {
         throw new Error(data.error || "Extraction failed");
       }
+      if (version !== extractionVersion.current) return;
       setExtraction(data as IntakeExtractionResult);
       setProposal((data as IntakeExtractionResult).proposal);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to extract field report");
+      if (version === extractionVersion.current) setError(err instanceof Error ? err.message : "Failed to extract field report");
     } finally {
       setExtracting(false);
     }
@@ -200,7 +209,7 @@ export function FieldIntakeModal({
                 id="intake-source"
                 type="text"
                 value={sourceLabel}
-                onChange={(e) => setSourceLabel(e.target.value)}
+                onChange={(e) => { invalidateExtraction(); setSourceLabel(e.target.value); }}
                 required
               />
             </div>
@@ -210,7 +219,7 @@ export function FieldIntakeModal({
                 id="intake-observed"
                 type="text"
                 value={observedAt}
-                onChange={(e) => setObservedAt(e.target.value)}
+                onChange={(e) => { invalidateExtraction(); setObservedAt(e.target.value); }}
                 required
               />
             </div>
@@ -297,7 +306,7 @@ export function FieldIntakeModal({
                 <select
                   id="prop-entity-id"
                   value={proposal.entityId ?? ""}
-                  onChange={(e) => setProposal({ ...proposal, entityId: e.target.value || null })}
+                  onChange={(e) => { setVehicleUnavailableConfirmed(false); setProposal({ ...proposal, entityId: e.target.value || null }); }}
                 >
                   <option value="">-- Select --</option>
                   {proposal.entityType === "road" &&

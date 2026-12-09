@@ -57,3 +57,13 @@ Verified on 9 December 2026 using Node v24.13.1 on Windows x64. The actual Antig
 Chrome verification completed generate, approve, close bridge, replan, reapprove, ready, dispatch, arrive and partial receipt of 100 out of 110 cases. Revision 6 and the partial mission survived a reload. ArrowRight selected Requests, Home returned to Overview, Tab wrapped from the final dialog control to Close, and Escape restored focus to Add Field Report. A second tab with an older snapshot was blocked from overwriting the first tab's saved plan.
 
 TypeScript now rejects unused local variables and parameters. Production CSP omits `unsafe-eval` while development retains support for the local development runtime. These checks provide implementation evidence. Hack2Skill determines the score. A full assistive-technology audit and operational shared-user deployment remain outside the verified demo scope.
+
+## Latest hardening verification on 9 December 2026
+
+The suite passes 56 tests across six files on Node 24.13.1. Strict type checking and the production build pass. The planner measured 5.02 ms for the seed and 28.78 ms for the scaled case in one run. These timings vary by environment.
+
+New boundary tests cover malformed/missing JSON, streamed UTF-8 byte limits, negative travel times, fractional stock, invalid timestamps, duplicate node IDs, unknown destination/supplier references, edited approval assignments, actor validation and atomic report imports. Extraction preserves zero and the 100,000 quantity boundary while declining negative, fractional and over-limit values.
+
+A source security review covered the initial 15-file validation patch with local regression checks. Import application and the final Vitest upgrade followed that snapshot and were checked separately through review, tests and build. No external penetration test or independent security certification was performed. Full npm audit after upgrading Zod, PostCSS and Vitest reports zero advisories at check time.
+
+Recalculating assignments protects proposal consistency within the private exercise. Browser-controlled evidence cannot establish authoritative inventory or identity for commercial deployment. README records shared-storage, authentication, tenant and quota requirements.

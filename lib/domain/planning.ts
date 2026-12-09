@@ -25,6 +25,8 @@ import {
 } from "./reservations";
 import { computeMissionRoute } from "./routing";
 
+export class PlanningLimitError extends Error {}
+
 export interface PlanGenerationOptions {
   planId: string;
   supersedePlanId?: string;
@@ -147,6 +149,10 @@ export function generateDeterministicPlan(
   const proposedMissions: Mission[] = [];
   const unmetDemand: UnmetDemand[] = [];
   let missionCounter = 1;
+  let candidatesChecked = 0;
+  let routeWork = 0;
+  const routes = new Map<string, ReturnType<typeof computeMissionRoute>>();
+  const vehiclesById = new Map(workspace.vehicles.map(vehicle => [vehicle.id, vehicle]));
 
   for (const req of sortedRequests) {
     const retained = getRetainedCommittedQuantity(
@@ -198,25 +204,35 @@ export function generateDeterministicPlan(
       for (const lot of eligibleLots) {
         const lotAvail = localStock.get(lot.id) ?? 0;
         for (const vState of localVehicles.values()) {
+          if (++candidatesChecked > 50_000 || proposedMissions.length >= 500) {
+            throw new PlanningLimitError("Planning limit reached. Split the operation by delivery area.");
+          }
           const maxByWeight = Math.floor(vState.capacityKg / unitWeight);
           if (maxByWeight <= 0) continue;
           sawVehicleCapacity = true;
 
-          const vModel = workspace.vehicles.find((x) => x.id === vState.id)!;
+          const vModel = vehiclesById.get(vState.id)!;
           const virtualVehicle = {
             ...vModel,
             currentNodeId: vState.currentNodeId,
           };
 
-          const fullRoute = computeMissionRoute(
-            workspace.nodes,
-            workspace.edges,
-            virtualVehicle,
-            lot.locationNodeId,
-            req.destinationNodeId,
-            DEFAULT_HANDLING_MINUTES,
-            policy
-          );
+          const routeKey = JSON.stringify([vState.id, vState.currentNodeId, lot.locationNodeId, req.destinationNodeId]);
+          let fullRoute = routes.get(routeKey);
+          if (!fullRoute) {
+            routeWork += workspace.nodes.length + workspace.edges.length;
+            if (routeWork > 250_000) throw new PlanningLimitError("Route search limit reached. Split the operation by delivery area.");
+            fullRoute = computeMissionRoute(
+              workspace.nodes,
+              workspace.edges,
+              virtualVehicle,
+              lot.locationNodeId,
+              req.destinationNodeId,
+              DEFAULT_HANDLING_MINUTES,
+              policy
+            );
+            routes.set(routeKey, fullRoute);
+          }
 
           if (!fullRoute.reachable) continue;
           sawReachableRoute = true;

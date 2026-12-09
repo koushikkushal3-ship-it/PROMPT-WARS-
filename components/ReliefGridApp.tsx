@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ITEM_LABELS, ITEM_TYPES, PRIORITY_LEVELS } from "@/lib/domain/constants";
 import type { PlanComparison } from "@/lib/domain/impact";
 import { comparePlans } from "@/lib/domain/impact";
@@ -24,6 +24,7 @@ import {
   updateSupplyLot,
   updateVehicle,
 } from "@/lib/domain/workspace-engine";
+import { applyWorkspaceImport } from "@/lib/domain/import";
 import { createSeededWorkspace } from "@/lib/fixtures/flood-exercise";
 import {
   loadDemoWorkspace,
@@ -71,6 +72,7 @@ export function ReliefGridApp() {
   const [newReqQty, setNewReqQty] = useState(30);
   const [newReqPriority, setNewReqPriority] = useState<(typeof PRIORITY_LEVELS)[number]>("high");
 
+  const importVersion = useRef(0);
   // Import preview state
   const [importText, setImportText] = useState("");
   const [importPreviewResult, setImportPreviewResult] = useState<string | null>(null);
@@ -334,6 +336,7 @@ export function ReliefGridApp() {
   }
 
   async function handleImportPreview() {
+    const version = ++importVersion.current;
     setImportPreviewResult(null);
     try {
       const res = await fetch("/api/import/preview", {
@@ -343,11 +346,27 @@ export function ReliefGridApp() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Import validation failed");
+      if (version !== importVersion.current) return;
       setImportPreviewResult(
         `Valid JSON import preview: ${data.requestCount} request(s), ${data.roadUpdateCount} road update(s).`
       );
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : "Import preview failed");
+    }
+  }
+
+  async function handleApplyImport() {
+    setBusy(true);
+    try {
+      const next = applyWorkspaceImport(workspace, importText);
+      await persistWorkspace(next);
+      setImportText("");
+      setImportPreviewResult(null);
+      announce("Imported reports saved. Review affected missions and generate a revised plan.");
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Import could not be saved.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -922,7 +941,7 @@ export function ReliefGridApp() {
             <div>
               <div className="card">
                 <h2 className="card-title">
-                  <span>Export &amp; Validated Import Preview</span>
+                  <span>Export &amp; Import Reports</span>
                   <button type="button" className="btn btn-sm" onClick={handleExportJson}>
                     Export JSON
                   </button>
@@ -934,7 +953,7 @@ export function ReliefGridApp() {
                     rows={4}
                     placeholder='{"roadUpdates": [{"roadId": "edge-prakasam-bridge", "status": "closed", "observedAt": "2026-12-09T09:15:00.000Z", "details": "Bridge closed"}]}'
                     value={importText}
-                    onChange={(e) => setImportText(e.target.value)}
+                    onChange={(e) => { importVersion.current += 1; setImportText(e.target.value); setImportPreviewResult(null); }}
                   />
                 </div>
                 <button type="button" className="btn btn-sm" onClick={handleImportPreview}>
@@ -943,6 +962,10 @@ export function ReliefGridApp() {
                 {importPreviewResult && (
                   <div className="alert alert-info" style={{ marginTop: "8px" }}>
                     {importPreviewResult}
+                    <p>Review the source data above. Applying saves all records together and flags affected deliveries.</p>
+                    <button type="button" className="btn btn-primary" disabled={busy} onClick={handleApplyImport}>
+                      {busy ? "Saving..." : "Confirm and Apply Reports"}
+                    </button>
                   </div>
                 )}
               </div>

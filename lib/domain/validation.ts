@@ -16,13 +16,12 @@ const safeIdSchema = z
 const isoTimestampSchema = z
   .string()
   .trim()
-  .refine((val) => !Number.isNaN(Date.parse(val)), {
-    message: "Invalid ISO timestamp",
-  });
+  .datetime({ offset: true, message: "Invalid ISO timestamp" });
 
 const positiveFiniteQty = z
   .number()
   .finite()
+  .int()
   .positive()
   .max(LIMITS.MAX_QUANTITY);
 
@@ -51,7 +50,7 @@ export const updateRequestSchema = z.object({
 });
 
 export const updateSupplyLotSchema = z.object({
-  usableQuantity: nonNegativeFiniteQty.optional(),
+  usableQuantity: nonNegativeFiniteQty.int().optional(),
   status: z.enum(["confirmed", "awaiting_confirmation", "depleted", "expired"]).optional(),
   confirmedAt: isoTimestampSchema.optional(),
   sourceLabel: z.string().trim().min(1).max(120).optional(),
@@ -111,7 +110,7 @@ export const missionTransitionSchema = z.object({
 });
 
 export const missionReceiptSchema = z.object({
-  actualReceivedQuantity: nonNegativeFiniteQty,
+  actualReceivedQuantity: nonNegativeFiniteQty.int(),
   actor: z.string().trim().min(1).max(80),
   exceptionReason: z.string().trim().max(300).optional(),
 });
@@ -133,13 +132,17 @@ export const importPayloadSchema = z.object({
     )
     .max(LIMITS.MAX_IMPORT_RECORDS)
     .optional(),
-});
+}).strict().refine(value => Boolean(value.requests?.length || value.roadUpdates?.length), "Include at least one request or road update.");
 
 export function assertNoPrototypePollution(rawJson: string): unknown {
   if (rawJson.length > LIMITS.MAX_IMPORT_BYTES) {
     throw new Error(`Import payload exceeds maximum allowed size of ${LIMITS.MAX_IMPORT_BYTES} bytes.`);
   }
   const parsed: unknown = JSON.parse(rawJson);
+  return checkJsonStructure(parsed);
+}
+
+export function checkJsonStructure(parsed: unknown): unknown {
   const forbiddenKeys = new Set(["__proto__", "constructor", "prototype"]);
 
   function scan(value: unknown, depth: number): void {

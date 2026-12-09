@@ -17,7 +17,7 @@ export const extractedIntakeSchema = z.object({
   proposedRoadStatus: z
     .enum(["open", "closed", "restricted", "conflicting", "unknown"])
     .nullable(),
-  proposedQuantity: z.number().finite().min(0).nullable(),
+  proposedQuantity: z.number().int().min(0).max(LIMITS.MAX_QUANTITY).nullable(),
   itemType: z
     .enum(["water_case", "food_box", "blanket_pack", "hygiene_kit", "medical_kit"])
     .nullable(),
@@ -72,7 +72,7 @@ export function extractFieldReportWithLocalRules(
       entityId = "edge-prakasam-bridge";
     }
 
-    if (/\b(not open|not passable|impassable|closed|submerged|collapsed|blocked)\b/.test(lower)) {
+    if (/\b(not open|not passable|not clear|impassable|closed|submerged|collapsed|blocked)\b/.test(lower)) {
       proposedRoadStatus = "closed";
     } else if (lower.includes("restrict") || lower.includes("light vehicle")) {
       proposedRoadStatus = "restricted";
@@ -132,9 +132,11 @@ export function extractFieldReportWithLocalRules(
   }
 
   // Extract explicit numeric quantity if present
-  const qtyMatch = rawMessage.match(/\b(\d{1,5})\s+(?:cases|boxes|packs|kits|units)\b/i);
+  const qtyMatch = rawMessage.match(/(?:^|[^\d.,-])(\d{1,6})\s+(?:(?:water|food|blanket|hygiene|medical)\s+)?(?:cases|boxes|packs|kits|units)\b/i);
   if (qtyMatch) {
-    proposedQuantity = Number.parseInt(qtyMatch[1], 10);
+    const quantity = Number.parseInt(qtyMatch[1], 10);
+    if (quantity <= LIMITS.MAX_QUANTITY) proposedQuantity = quantity;
+    else missingFields.push("proposedQuantity");
   } else if (entityType === "supply_lot" || entityType === "request") {
     missingFields.push("proposedQuantity");
   }
