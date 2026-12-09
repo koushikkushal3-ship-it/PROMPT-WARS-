@@ -64,19 +64,19 @@ export function extractFieldReportWithLocalRules(
     lower.includes("corridor")
   ) {
     entityType = "road";
-    if (lower.includes("prakasam") || lower.includes("bridge")) {
-      entityId = "edge-prakasam-bridge";
-    } else if (lower.includes("embankment") || lower.includes("yanamalakuduru")) {
+    if (lower.includes("embankment") || lower.includes("yanamalakuduru")) {
       entityId = "edge-bridge-yana";
     } else if (lower.includes("canal bund")) {
       entityId = "edge-whk-bhav";
+    } else if (lower.includes("prakasam")) {
+      entityId = "edge-prakasam-bridge";
     }
 
-    if (lower.includes("closed") || lower.includes("submerged") || lower.includes("collapsed") || lower.includes("blocked")) {
+    if (/\b(not open|not passable|impassable|closed|submerged|collapsed|blocked)\b/.test(lower)) {
       proposedRoadStatus = "closed";
     } else if (lower.includes("restrict") || lower.includes("light vehicle")) {
       proposedRoadStatus = "restricted";
-    } else if (lower.includes("open") || lower.includes("passable") || lower.includes("clear")) {
+    } else if (/\b(open|passable|clear)\b/.test(lower)) {
       proposedRoadStatus = "open";
     } else {
       proposedRoadStatus = "conflicting";
@@ -90,12 +90,16 @@ export function extractFieldReportWithLocalRules(
     lower.includes("breakdown")
   ) {
     entityType = "vehicle";
-    if (lower.includes("heavy") || lower.includes("truck") || lower.includes("veh-1")) {
+    if (lower.includes("veh-1")) {
       entityId = "veh-1";
-    } else if (lower.includes("van") || lower.includes("veh-2")) {
+    } else if (lower.includes("veh-2")) {
       entityId = "veh-2";
-    } else if (lower.includes("pickup") || lower.includes("4x4") || lower.includes("veh-3")) {
+    } else if (lower.includes("veh-3") || lower.includes("pickup") || lower.includes("4x4")) {
       entityId = "veh-3";
+    } else if (lower.includes("van")) {
+      entityId = "veh-2";
+    } else if (lower.includes("heavy")) {
+      entityId = "veh-1";
     }
   } else if (
     lower.includes("stock") ||
@@ -117,17 +121,18 @@ export function extractFieldReportWithLocalRules(
     lower.includes("duplicate")
   ) {
     entityType = "request";
-    if (lower.includes("ajit")) {
+    if (lower.includes("duplicate") && lower.includes("ajit")) {
       duplicateOfRequestId = "req-3";
       isPossibleDuplicate = true;
-    } else if (lower.includes("bhavanipuram")) {
+    } else if (lower.includes("duplicate") && lower.includes("bhavanipuram")) {
       duplicateOfRequestId = "req-1";
       isPossibleDuplicate = true;
     }
+    entityId = duplicateOfRequestId;
   }
 
   // Extract explicit numeric quantity if present
-  const qtyMatch = rawMessage.match(/\b(\d{1,5})\s*(cases|boxes|packs|kits|units)?\b/i);
+  const qtyMatch = rawMessage.match(/\b(\d{1,5})\s+(?:cases|boxes|packs|kits|units)\b/i);
   if (qtyMatch) {
     proposedQuantity = Number.parseInt(qtyMatch[1], 10);
   } else if (entityType === "supply_lot" || entityType === "request") {
@@ -189,6 +194,7 @@ export async function extractFieldReport(params: {
       model: modelName,
       contents: prompt,
       config: {
+        abortSignal: controller.signal,
         systemInstruction: GEMINI_INTAKE_SYSTEM_INSTRUCTION,
         responseMimeType: "application/json",
         temperature: 0.1,

@@ -12,13 +12,13 @@ import type {
 } from "@/lib/domain/models";
 import {
   detectStockConflicts,
-  getActiveReservedQuantity,
-  getAvailableLotQuantity,
 } from "@/lib/domain/reservations";
 import {
   addSupplyRequest,
   linkDuplicateEvidence,
   recordMissionReceipt,
+  recordDuplicateReport,
+  type DuplicateReportInput,
   transitionMission,
   updateRoadStatus,
   updateSupplyLot,
@@ -30,6 +30,9 @@ import {
   resetDemoWorkspace,
   saveDemoWorkspace,
 } from "@/lib/storage/browser-demo";
+import { SupplyPanel } from "./SupplyPanel";
+import { FleetPanel } from "./FleetPanel";
+import { MissionTable } from "./MissionTable";
 import { FieldIntakeModal } from "./FieldIntakeModal";
 import { NetworkMap } from "./NetworkMap";
 import { PlanComparisonPanel } from "./PlanComparisonPanel";
@@ -67,9 +70,6 @@ export function ReliefGridApp() {
   const [newReqItem, setNewReqItem] = useState<(typeof ITEM_TYPES)[number]>("water_case");
   const [newReqQty, setNewReqQty] = useState(30);
   const [newReqPriority, setNewReqPriority] = useState<(typeof PRIORITY_LEVELS)[number]>("high");
-
-  // Receipt input state keyed by missionId
-  const [receiptInputs, setReceiptInputs] = useState<Record<string, { qty: number; note: string }>>({});
 
   // Import preview state
   const [importText, setImportText] = useState("");
@@ -120,13 +120,9 @@ export function ReliefGridApp() {
   }, []);
 
   const persistWorkspace = useCallback(async (nextWs: OperationWorkspace) => {
+    await saveDemoWorkspace(nextWs, undefined, workspace);
     setWorkspace(nextWs);
-    try {
-      await saveDemoWorkspace(nextWs);
-    } catch {
-      setErrorBanner("Could not persist to IndexedDB in this browser session.");
-    }
-  }, []);
+  }, [workspace]);
 
   async function handleResetDemo() {
     const fresh = await resetDemoWorkspace();
@@ -212,8 +208,10 @@ export function ReliefGridApp() {
       announce(
         `Updated road ${params.roadId} to ${params.status} (Rev ${nextWs.operation.revision}). ${affectedMissions.length} mission(s) flagged for review.`
       );
+      return true;
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : "Road update failed");
+      return false;
     }
   }
 
@@ -232,8 +230,10 @@ export function ReliefGridApp() {
       announce(
         `Updated ${params.lotId} (Rev ${nextWs.operation.revision}). Stock conflicts: ${stockConflicts.length}.`
       );
+      return true;
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : "Stock update failed");
+      return false;
     }
   }
 
@@ -248,8 +248,10 @@ export function ReliefGridApp() {
       announce(
         `Marked ${vehicleId} unavailable (Rev ${nextWs.operation.revision}). ${affectedMissions.length} mission(s) affected.`
       );
+      return true;
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : "Vehicle update failed");
+      return false;
     }
   }
 
@@ -264,6 +266,18 @@ export function ReliefGridApp() {
       announce(`Linked duplicate evidence ${evidenceId} to ${requestId} without doubling demand.`);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : "Failed to link duplicate");
+    }
+  }
+
+  async function handleCommitDuplicate(report: DuplicateReportInput) {
+    try {
+      const nextWorkspace = recordDuplicateReport(workspace, { ...report, actor: simRole });
+      await persistWorkspace(nextWorkspace);
+      announce(`Saved duplicate report for ${report.targetRequestId} with its original source.`);
+      return true;
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : "Duplicate report could not be saved");
+      return false;
     }
   }
 
@@ -284,17 +298,15 @@ export function ReliefGridApp() {
     }
   }
 
-  async function handleRecordReceipt(missionId: string, defaultQty: number) {
-    const input = receiptInputs[missionId] ?? { qty: defaultQty, note: "" };
+  async function handleRecordReceipt(missionId: string, quantity: number) {
     try {
       const nextWs = recordMissionReceipt(workspace, {
         missionId,
-        actualReceivedQuantity: input.qty,
+        actualReceivedQuantity: quantity,
         actor: simRole,
-        exceptionReason: input.note || undefined,
-      });
+        });
       await persistWorkspace(nextWs);
-      announce(`Recorded receipt of ${input.qty} units for ${missionId}.`);
+      announce(`Recorded receipt of ${quantity} units for ${missionId}.`);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : "Receipt recording failed");
     }
@@ -468,6 +480,22 @@ export function ReliefGridApp() {
               key={id}
               type="button"
               role="tab"
+              id={`tab-${id}`}
+              aria-controls="workspace-panel"
+              tabIndex={activeTab === id ? 0 : -1}
+              onKeyDown={(event) => {
+                const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+                const index = tabs.indexOf(event.currentTarget);
+                const offsets: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 };
+                let target = index;
+                if (event.key === "Home") target = 0;
+                else if (event.key === "End") target = tabs.length - 1;
+                else if (event.key in offsets) target = (index + offsets[event.key] + tabs.length) % tabs.length;
+                else return;
+                event.preventDefault();
+                tabs[target].click();
+                tabs[target].focus();
+              }}
               aria-selected={activeTab === id}
               className="tab-btn"
               onClick={() => setActiveTab(id)}
@@ -477,6 +505,7 @@ export function ReliefGridApp() {
           ))}
         </nav>
 
+        <section id="workspace-panel" role="tabpanel" aria-labelledby={`tab-${activeTab}`} tabIndex={0}>
         {activeTab === "overview" && (
           <>
             <div className="grid-kpi">
@@ -811,148 +840,9 @@ export function ReliefGridApp() {
           </div>
         )}
 
-        {activeTab === "supplies" && (
-          <div className="card">
-            <h2 className="card-title">Supply Lots &amp; Reservations</h2>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Lot ID</th>
-                    <th>Item</th>
-                    <th>Status</th>
-                    <th>Usable</th>
-                    <th>Active Reserved</th>
-                    <th>Available</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {workspace.supplyLots.map((lot) => {
-                    const reserved = getActiveReservedQuantity(lot.id, workspace.reservations);
-                    const available = getAvailableLotQuantity(lot, workspace.reservations);
-                    return (
-                      <tr key={lot.id}>
-                        <td className="mono">{lot.id}</td>
-                        <td>{ITEM_LABELS[lot.itemType]}</td>
-                        <td>
-                          <span
-                            className={`pill ${
-                              lot.status === "confirmed" ? "pill-ok" : "pill-warn"
-                            }`}
-                          >
-                            {lot.status}
-                          </span>
-                        </td>
-                        <td>
-                          {lot.usableQuantity} {lot.unit}
-                        </td>
-                        <td>{reserved}</td>
-                        <td>
-                          <strong>{available}</strong>
-                        </td>
-                        <td>
-                          <div className="toolbar">
-                            {lot.status !== "confirmed" && (
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-primary"
-                                onClick={() =>
-                                  handleStockUpdate({
-                                    lotId: lot.id,
-                                    status: "confirmed",
-                                  })
-                                }
-                              >
-                                Confirm Stock
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() =>
-                                handleStockUpdate({
-                                  lotId: lot.id,
-                                  usableQuantity: Math.max(0, lot.usableQuantity - 20),
-                                  status: lot.status === "confirmed" ? "confirmed" : "awaiting_confirmation",
-                                })
-                              }
-                            >
-                              -20 {lot.unit}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+        {activeTab === "supplies" && <SupplyPanel workspace={workspace} onUpdate={handleStockUpdate} />}
 
-        {activeTab === "fleet" && (
-          <div className="card">
-            <h2 className="card-title">Fleet &amp; Position Freshness</h2>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Vehicle</th>
-                    <th>Type / Capacity</th>
-                    <th>Current Node</th>
-                    <th>Position Observed At</th>
-                    <th>Status</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {workspace.vehicles.map((v) => (
-                    <tr key={v.id}>
-                      <td>
-                        <strong>{v.label}</strong>
-                        <div className="mono">{v.id}</div>
-                      </td>
-                      <td>
-                        {v.vehicleType} • {v.capacityKg} kg
-                      </td>
-                      <td className="mono">{v.currentNodeId}</td>
-                      <td>
-                        <div className="mono">{v.positionObservedAt}</div>
-                        <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
-                          {v.positionSource}
-                        </div>
-                      </td>
-                      <td>
-                        <span
-                          className={`pill ${
-                            v.status === "available"
-                              ? "pill-ok"
-                              : v.status === "unavailable"
-                                ? "pill-danger"
-                                : "pill-info"
-                          }`}
-                        >
-                          {v.status}
-                        </span>
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-danger"
-                          disabled={v.status === "unavailable" || v.status === "en_route"}
-                          onClick={() => handleVehicleUnavailable(v.id)}
-                        >
-                          Mark Unavailable
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+        {activeTab === "fleet" && <FleetPanel workspace={workspace} onMarkUnavailable={handleVehicleUnavailable} />}
 
         {activeTab === "plans" && (
           <>
@@ -963,136 +853,7 @@ export function ReliefGridApp() {
               onApprovePlan={handleApprovePlan}
             />
 
-            <div className="card">
-              <h2 className="card-title">
-                Committed Missions &amp; Delivery Receipts ({workspace.missions.length})
-              </h2>
-              {workspace.missions.length === 0 ? (
-                <p style={{ margin: 0, color: "var(--text-muted)" }}>
-                  No approved missions yet. Generate and approve a plan above.
-                </p>
-              ) : (
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Mission</th>
-                        <th>Vehicle &amp; Route</th>
-                        <th>Quantity</th>
-                        <th>Status</th>
-                        <th>Dispatch / Receipt Workflow</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {workspace.missions.map((m) => {
-                        const recInput = receiptInputs[m.id] ?? {
-                          qty: m.quantity,
-                          note: "",
-                        };
-                        return (
-                          <tr key={m.id}>
-                            <td>
-                              <span className="mono">{m.id}</span>
-                              <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
-                                Req: {m.requestId} | Lot: {m.supplierLotId}
-                              </div>
-                            </td>
-                            <td>
-                              <span className="mono">{m.vehicleId}</span>
-                              <div className="mono" style={{ fontSize: "0.75rem" }}>
-                                {m.routeNodeIds.join(" → ")}
-                              </div>
-                            </td>
-                            <td>
-                              {m.quantity} {m.unit}
-                              {m.actualReceivedQuantity !== undefined && (
-                                <div>
-                                  <strong>{m.actualReceivedQuantity} received</strong>
-                                </div>
-                              )}
-                            </td>
-                            <td>
-                              <span
-                                className={`pill ${
-                                  m.status === "delivered"
-                                    ? "pill-ok"
-                                    : m.status === "requires_review" || m.status === "exception"
-                                      ? "pill-danger"
-                                      : m.status === "partial"
-                                        ? "pill-warn"
-                                        : "pill-info"
-                                }`}
-                              >
-                                {m.status}
-                              </span>
-                            </td>
-                            <td>
-                              <div className="toolbar">
-                                {m.status === "approved" && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm"
-                                    onClick={() => handleMissionTransition(m.id, "ready")}
-                                  >
-                                    Mark Ready
-                                  </button>
-                                )}
-                                {m.status === "ready" && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm btn-primary"
-                                    onClick={() => handleMissionTransition(m.id, "dispatched")}
-                                  >
-                                    Dispatch
-                                  </button>
-                                )}
-                                {m.status === "dispatched" && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm btn-primary"
-                                    onClick={() => handleMissionTransition(m.id, "arrived")}
-                                  >
-                                    Mark Arrived
-                                  </button>
-                                )}
-                                {m.status === "arrived" && (
-                                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
-                                    <label htmlFor={`rcpt-${m.id}`} className="sr-only">
-                                      Received quantity for {m.id}
-                                    </label>
-                                    <input
-                                      id={`rcpt-${m.id}`}
-                                      type="number"
-                                      min={0}
-                                      max={m.quantity}
-                                      value={recInput.qty}
-                                      onChange={(e) =>
-                                        setReceiptInputs({
-                                          ...receiptInputs,
-                                          [m.id]: { ...recInput, qty: Number(e.target.value) },
-                                        })
-                                      }
-                                      style={{ width: "70px", padding: "4px 6px" }}
-                                    />
-                                    <button
-                                      type="button"
-                                      className="btn btn-sm btn-primary"
-                                      onClick={() => handleRecordReceipt(m.id, m.quantity)}
-                                    >
-                                      Confirm Receipt
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
+            <MissionTable workspace={workspace} onTransition={handleMissionTransition} onRecordReceipt={handleRecordReceipt} />
           </>
         )}
 
@@ -1213,6 +974,7 @@ export function ReliefGridApp() {
             </div>
           </div>
         )}
+        </section>
       </main>
 
       <FieldIntakeModal
@@ -1222,7 +984,7 @@ export function ReliefGridApp() {
         onCommitRoadUpdate={handleRoadUpdate}
         onCommitStockUpdate={handleStockUpdate}
         onCommitVehicleUnavailable={handleVehicleUnavailable}
-        onLinkDuplicate={handleLinkDuplicate}
+        onCommitDuplicate={handleCommitDuplicate}
       />
     </>
   );

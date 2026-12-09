@@ -1,5 +1,5 @@
 import { createAuditEntry } from "./audit";
-import { ITEM_UNITS, ITEM_WEIGHT_KG } from "./constants";
+import { ITEM_UNITS } from "./constants";
 import { evaluateDisruptionImpact } from "./impact";
 import type {
   Approval,
@@ -15,6 +15,14 @@ import type {
 } from "./models";
 import { generateDeterministicPlan } from "./planning";
 import { detectStockConflicts, getAvailableLotQuantity } from "./reservations";
+import {
+  createRequestSchema,
+  fieldReportInputSchema,
+  missionReceiptSchema,
+  updateRoadSchema,
+  updateSupplyLotSchema,
+  updateVehicleSchema,
+} from "./validation";
 
 export class DomainError extends Error {
   statusCode: number;
@@ -86,6 +94,9 @@ export function approvePlan(
     (a) => a.idempotencyKey === params.idempotencyKey
   );
   if (existingApproval) {
+    if (existingApproval.planId !== params.planId || existingApproval.approvedRevision !== params.basedOnRevision || existingApproval.coordinatorId !== params.coordinatorId) {
+      throw new DomainError("Idempotency key was already used for a different approval.", 409);
+    }
     return { workspace: ws, approval: existingApproval, idempotentReplay: true };
   }
 
@@ -232,6 +243,7 @@ export function updateRoadStatus(
     actor?: string;
   }
 ): { workspace: OperationWorkspace; affectedMissions: ReturnType<typeof evaluateDisruptionImpact> } {
+  updateRoadSchema.parse(params);
   const next = cloneWorkspace(ws);
   const edge = next.edges.find((e) => e.id === params.roadId);
   if (!edge) {
@@ -308,6 +320,7 @@ export function updateSupplyLot(
   affectedMissions: ReturnType<typeof evaluateDisruptionImpact>;
 } {
   const next = cloneWorkspace(ws);
+  updateSupplyLotSchema.parse(params);
   const lot = next.supplyLots.find((l) => l.id === params.lotId);
   if (!lot) {
     throw new DomainError(`Supply lot ${params.lotId} not found.`, 404);
@@ -384,6 +397,7 @@ export function updateVehicle(
   }
 ): { workspace: OperationWorkspace; affectedMissions: ReturnType<typeof evaluateDisruptionImpact> } {
   const next = cloneWorkspace(ws);
+  updateVehicleSchema.parse(params);
   const veh = next.vehicles.find((v) => v.id === params.vehicleId);
   if (!veh) {
     throw new DomainError(`Vehicle ${params.vehicleId} not found.`, 404);
@@ -442,6 +456,7 @@ export function addSupplyRequest(
   }
 ): { workspace: OperationWorkspace; request: SupplyRequest } {
   const next = cloneWorkspace(ws);
+  createRequestSchema.parse(params);
   const node = next.nodes.find((n) => n.id === params.destinationNodeId);
   if (!node) {
     throw new DomainError(`Destination node ${params.destinationNodeId} not found.`, 404);
@@ -542,10 +557,55 @@ export function linkDuplicateEvidence(
   return next;
 }
 
+export interface DuplicateReportInput {
+  targetRequestId: string;
+  sourceLabel: string;
+  observedAt: string;
+  details: string;
+  actor?: string;
+}
+
+export function recordDuplicateReport(
+  ws: OperationWorkspace,
+  params: DuplicateReportInput
+): OperationWorkspace {
+  fieldReportInputSchema.parse({
+    entityType: "request",
+    entityId: params.targetRequestId,
+    sourceType: "field_reporter",
+    sourceLabel: params.sourceLabel,
+    observedAt: params.observedAt,
+    details: params.details,
+    status: "confirmed",
+  });
+  if (!ws.requests.some((request) => request.id === params.targetRequestId)) {
+    throw new DomainError("Target request not found.", 404);
+  }
+  const next = cloneWorkspace(ws);
+  const evidenceId = nextId("ev", next.evidence);
+  next.evidence.push({
+    id: evidenceId,
+    operationId: next.operation.id,
+    entityType: "request",
+    entityId: params.targetRequestId,
+    sourceType: "field_reporter",
+    sourceLabel: params.sourceLabel,
+    observedAt: params.observedAt,
+    receivedAt: next.operation.scenarioTime,
+    details: params.details,
+    status: "confirmed",
+  });
+  return linkDuplicateEvidence(next, {
+    evidenceId,
+    targetRequestId: params.targetRequestId,
+    actor: params.actor,
+  });
+}
+
 const VALID_TRANSITIONS: Record<Mission["status"], Mission["status"][]> = {
   proposed: ["approved", "superseded"],
   approved: ["ready", "requires_review", "superseded", "exception"],
-  requires_review: ["ready", "superseded", "exception"],
+  requires_review: ["superseded", "exception"],
   ready: ["dispatched", "requires_review", "superseded", "exception"],
   dispatched: ["arrived", "exception"],
   arrived: ["delivered", "partial", "exception"],
@@ -577,6 +637,13 @@ export function transitionMission(
     );
   }
 
+  if (params.targetStatus === "ready" || params.targetStatus === "dispatched") {
+    const impact = evaluateDisruptionImpact(next).find((item) => item.missionId === mission.id);
+    if (impact) {
+      throw new DomainError(`Mission requires replanning: ${impact.reasons.join(" ")}`, 409);
+    }
+  }
+
   const prevStatus = mission.status;
   mission.status = params.targetStatus;
   if (params.exceptionReason) {
@@ -588,13 +655,21 @@ export function transitionMission(
     const res = next.reservations.find(
       (r) => r.missionId === mission.id && r.status === "active"
     );
-    if (res) {
-      res.status = "dispatched";
-    }
     const lot = next.supplyLots.find((l) => l.id === mission.supplierLotId);
-    if (lot) {
-      lot.usableQuantity = Math.max(0, lot.usableQuantity - mission.quantity);
+    const vehicle = next.vehicles.find((v) => v.id === mission.vehicleId);
+    const vehicleBusy = next.missions.some((otherMission) =>
+      otherMission.id !== mission.id && otherMission.vehicleId === mission.vehicleId &&
+      (otherMission.status === "dispatched" || otherMission.status === "arrived")
+    );
+    const lotExpired = lot?.expiryAt && Date.parse(lot.expiryAt) <= Date.parse(next.operation.scenarioTime);
+    if (!res || !lot || lot.status !== "confirmed" || lot.usableQuantity < mission.quantity || lotExpired) {
+      throw new DomainError("Dispatch requires an active reservation and sufficient confirmed, unexpired stock.", 409);
     }
+    if (!vehicle || vehicleBusy || vehicle.status === "unavailable" || vehicle.status === "en_route") {
+      throw new DomainError("Vehicle is unavailable or already serving another mission.", 409);
+    }
+    res.status = "dispatched";
+    lot.usableQuantity -= mission.quantity;
     next.dispatchedLedger.push({
       id: nextId("disp", next.dispatchedLedger),
       missionId: mission.id,
@@ -606,6 +681,8 @@ export function transitionMission(
     if (veh) veh.status = "en_route";
   }
 
+  next.operation.revision += 1;
+  next.operation.updatedAt = next.operation.scenarioTime;
   next.auditLog.push(
     createAuditEntry(next.auditLog, {
       id: nextId("aud", next.auditLog),
@@ -636,6 +713,7 @@ export function recordMissionReceipt(
     exceptionReason?: string;
   }
 ): OperationWorkspace {
+  missionReceiptSchema.parse(params);
   const next = cloneWorkspace(ws);
   const mission = next.missions.find((m) => m.id === params.missionId);
   if (!mission) {
@@ -674,10 +752,14 @@ export function recordMissionReceipt(
 
   const veh = next.vehicles.find((v) => v.id === mission.vehicleId);
   if (veh) {
-    veh.status = "available";
+    if (veh.status !== "unavailable") veh.status = "available";
     veh.currentNodeId = mission.routeNodeIds[mission.routeNodeIds.length - 1] ?? veh.currentNodeId;
+    veh.positionObservedAt = next.operation.scenarioTime;
+    veh.positionSource = `Receipt recorded by ${params.actor}`;
   }
 
+  next.operation.revision += 1;
+  next.operation.updatedAt = next.operation.scenarioTime;
   next.auditLog.push(
     createAuditEntry(next.auditLog, {
       id: nextId("aud", next.auditLog),

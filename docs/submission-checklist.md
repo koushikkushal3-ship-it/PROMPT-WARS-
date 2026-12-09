@@ -16,7 +16,7 @@
 
 2. **Deployed Link**
    - Public HTTPS URL (e.g., `https://reliefgrid.vercel.app`).
-   - **Unresolved rule note:** Earlier event PDF specified Cloud Run; latest dashboard form labels the field *Deployed Link*. Confirm Vercel acceptance with organisers if possible.
+   - **Unresolved rule note:** The PDF and latest dashboard label specify Cloud Run. The participant chose Vercel. Organiser acceptance of Vercel remains unconfirmed.
 
 3. **Public LinkedIn Post Link**
    - Must identify the chosen challenge (**Autonomous Emergency Response & Supply Chain Logistics Swarm**), what was built, how it addresses the problem, and the tools used.

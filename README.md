@@ -34,7 +34,7 @@ npm run dev
 - See [docs/demo-script.md](docs/demo-script.md) for the complete 3-minute walkthrough.
 - **Checks:**
   - `npm run typecheck` — TypeScript strict check
-  - `npm test` — Vitest unit & API integration suite (16 tests)
+  - `npm test` — Vitest unit & API integration suite (27 tests)
   - `npm run benchmark` — Deterministic planner timing & heap benchmark
   - `npm run build` — Next.js production build
   - `npm run check:submission` — Single-branch, size, and secret hygiene check
@@ -55,8 +55,16 @@ npm run dev
 
 ## 7. Vercel Setup
 
-See [docs/vercel-deployment.md](docs/vercel-deployment.md). Note the unresolved event hosting-rule conflict: the earlier PDF specified Cloud Run, whereas the latest submission form labels the field **Deployed Link**.
+See [docs/vercel-deployment.md](docs/vercel-deployment.md). The PDF and latest dashboard label specify Cloud Run. The participant chose Vercel, and organiser acceptance of this host remains unconfirmed.
 
 ## 8. Evaluation Evidence
 
 See [docs/evaluation-evidence.md](docs/evaluation-evidence.md) for the full mapping of all six criteria to code, tests, and measured results.
+
+## Reliability improvements
+
+Supply, fleet and mission views live in focused components. Operational mutations validate inputs in the domain layer, covering browser actions as well as HTTP requests. Dispatched stock has an active reservation, confirmed unexpired inventory and an available vehicle. A vehicle can serve one dispatched/arrived trip at a time. Missions awaiting disruption review require a revised approval. Mission progress increments the operation revision to invalidate older proposals.
+
+Field intake preserves each newly confirmed duplicate report with its own source and timestamp. Local extraction keeps unnamed bridges unresolved, recognizes impassable roads, and extracts explicit quantities with units. Gemini requests use a connected abort signal for the configured timeout. Private browser saves compare the previous workspace and write within one IndexedDB transaction, rejecting stale writes from overlapping actions or tabs.
+
+Keyboard support includes ArrowLeft/ArrowRight/Home/End navigation across tabs, labelled tab panels, dialog focus containment, Escape and focus restoration. The demo remains an isolated synthetic exercise. Operational deployment with shared users requires authenticated durable storage and field validation.

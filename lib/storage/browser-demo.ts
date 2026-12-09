@@ -30,6 +30,8 @@ export async function loadDemoWorkspace(
     const db = await openDb();
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, "readonly");
+      tx.oncomplete = () => db.close();
+      tx.onabort = () => db.close();
       const store = tx.objectStore(STORE_NAME);
       const getReq = store.get(workspaceKey);
       getReq.onsuccess = () => {
@@ -49,15 +51,35 @@ export async function loadDemoWorkspace(
 
 export async function saveDemoWorkspace(
   workspace: OperationWorkspace,
-  workspaceKey: string = DEFAULT_KEY
+  workspaceKey: string = DEFAULT_KEY,
+  expectedWorkspace?: OperationWorkspace
 ): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, "readwrite");
     const store = tx.objectStore(STORE_NAME);
-    store.put(workspace, workspaceKey);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
+    const current = store.get(workspaceKey);
+    current.onsuccess = () => {
+      // Compare and write within one transaction to protect parallel tabs and repeated clicks.
+      if (expectedWorkspace && current.result && JSON.stringify(current.result) !== JSON.stringify(expectedWorkspace)) {
+        tx.abort();
+        reject(new Error("This workspace changed in another action or browser tab. Reload before retrying."));
+        return;
+      }
+      store.put(workspace, workspaceKey);
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? new Error("Workspace save was cancelled."));
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error("IndexedDB transaction failed"));
+    };
   });
 }
 

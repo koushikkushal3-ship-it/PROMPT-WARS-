@@ -31,17 +31,29 @@ This document maps the six visible PromptWars evaluation criteria to actual impl
 
 | Requirement | Implementation Path / Symbol | Verification | Actual Result | Remaining Limitation |
 | --- | --- | --- | --- | --- |
-| Adjacency list & bounded Dijkstra | `lib/domain/routing.ts` (`buildAdjacencyList`, `findShortestPath`) | `npm run benchmark` | Small (11 nodes/13 edges): 4.63ms; 10x (110 nodes/130 edges): 34.52ms (Node v24.13.1, win32 x64) | Uses sorted array frontier; suitable up to ~500 nodes |
+| Adjacency list & bounded Dijkstra | `lib/domain/routing.ts` (`buildAdjacencyList`, `findShortestPath`) | `npm run benchmark` | Small (11 nodes/13 edges): 8.17ms; 10x (110 nodes/130 edges): 34.76ms (Node v24.13.1, win32 x64) | Single local run, timings vary with machine load |
 | Weather caching with provider timestamps | `lib/integrations/weather.ts` (`fetchVijayawadaWeather`) | `tests/security-and-adapters.test.ts` | 5-min TTL cache verified (1 fetch for 2 calls) | In-memory cache is per serverless instance |
 
 ## 5. Testing (Low Impact)
 
 | Requirement | Implementation Path / Symbol | Verification | Actual Result | Remaining Limitation |
 | --- | --- | --- | --- | --- |
-| Deterministic fixtures & single test command | `lib/fixtures/flood-exercise.ts`, `tests/*.test.ts` | `npm test` | 4 test files, 16 tests passed (0 skipped) | IndexedDB browser persistence verified manually in browser |
+| Deterministic fixtures & single test command | `lib/fixtures/flood-exercise.ts`, `tests/*.test.ts` | `npm test` | 5 test files, 27 tests passed (0 skipped) | IndexedDB browser persistence verified manually in browser |
 
 ## 6. Accessibility (Low Impact)
 
 | Requirement | Implementation Path / Symbol | Verification | Actual Result | Remaining Limitation |
 | --- | --- | --- | --- | --- |
 | Semantic HTML, labels, keyboard focus/Escape modal, table alternative to map, reduced motion | `app/layout.tsx`, `app/globals.css`, `components/NetworkMap.tsx`, `components/FieldIntakeModal.tsx` | Manual browser & keyboard verification | Skip link, `aria-live`, `role="tablist"`, `role="dialog"` + Escape, and corridor table implemented | Full screen-reader audit (NVDA/JAWS) not performed |
+
+## Verified improvement pass
+
+The review adds `components/SupplyPanel.tsx`, `components/FleetPanel.tsx` and `components/MissionTable.tsx` to separate view responsibilities from workspace coordination. `tests/regressions.test.ts` covers 11 cases for negative road reports, unresolved bridge identities, unit-qualified quantities, duplicate evidence provenance, review gating, overlapping trips, direct mutation validation, stale mission-progress proposals and idempotency-key conflicts.
+
+The submission script enforces the 10 MB limit for tracked source and Git object storage, rejects tracked environment secrets and checks local/cached remote branch counts. Live GitHub visibility and current remote branches still require an external check.
+
+Verified on 9 December 2026 using Node v24.13.1 on Windows x64. The actual Antigravity project passed 27 tests across five files and the Next.js production build. The planner benchmark completed the seeded case in 8.17 ms with 4.5 MB heap use and the 10x case in 34.76 ms with 5.9 MB heap use. These are individual local runs whose timing varies with machine load.
+
+Chrome verification completed generate, approve, close bridge, replan, reapprove, ready, dispatch, arrive and partial receipt of 100 out of 110 cases. Revision 6 and the partial mission survived a reload. ArrowRight selected Requests, Home returned to Overview, Tab wrapped from the final dialog control to Close, and Escape restored focus to Add Field Report. A second tab with an older snapshot was blocked from overwriting the first tab's saved plan.
+
+TypeScript now rejects unused local variables and parameters. Production CSP omits `unsafe-eval` while development retains support for the local development runtime. These checks provide implementation evidence. Hack2Skill determines the score. A full assistive-technology audit and operational shared-user deployment remain outside the verified demo scope.

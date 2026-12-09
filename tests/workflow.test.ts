@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { runApprovalOrchestrator, runPlanningOrchestrator } from "@/lib/agents/orchestrator";
 import { generateDeterministicPlan } from "@/lib/domain/planning";
-import { detectStockConflicts, getAvailableLotQuantity } from "@/lib/domain/reservations";
+import { getAvailableLotQuantity } from "@/lib/domain/reservations";
 import {
   DomainError,
   linkDuplicateEvidence,

@@ -3,7 +3,7 @@
 ## Hosting Decision & Event Rule Note
 
 - **Selected host:** Vercel (explicit user choice; Google Cloud / Cloud Run / Vertex AI / Firestore / GCP billing are excluded).
-- **Unresolved event rule conflict:** The earlier PromptWars PDF specified a Cloud Run URL, whereas the newer submission dashboard screenshot labels the field **Deployed Link**. Acceptance of a Vercel URL is **unconfirmed** until verified with event organisers.
+- **Unresolved event rule conflict:** The PDF and latest dashboard label specify Cloud Run. The participant chose Vercel. Acceptance of a Vercel URL remains **unconfirmed** with event organisers.
 
 ## Step-by-Step Vercel Deployment
 

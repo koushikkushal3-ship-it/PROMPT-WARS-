@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { ExtractedIntakeProposal, IntakeExtractionResult } from "@/lib/integrations/gemini";
 import type { OperationWorkspace, RoadStatus } from "@/lib/domain/models";
+import type { DuplicateReportInput } from "@/lib/domain/workspace-engine";
 
 interface FieldIntakeModalProps {
   isOpen: boolean;
@@ -14,15 +15,15 @@ interface FieldIntakeModalProps {
     sourceLabel: string;
     observedAt: string;
     details: string;
-  }) => void;
+  }) => Promise<boolean>;
   onCommitStockUpdate: (params: {
     lotId: string;
     usableQuantity?: number;
     status: "confirmed" | "awaiting_confirmation";
     sourceLabel: string;
-  }) => void;
-  onCommitVehicleUnavailable: (vehicleId: string) => void;
-  onLinkDuplicate: (evidenceId: string, requestId: string) => void;
+  }) => Promise<boolean>;
+  onCommitVehicleUnavailable: (vehicleId: string) => Promise<boolean>;
+  onCommitDuplicate: (report: DuplicateReportInput) => Promise<boolean>;
 }
 
 export function FieldIntakeModal({
@@ -32,7 +33,7 @@ export function FieldIntakeModal({
   onCommitRoadUpdate,
   onCommitStockUpdate,
   onCommitVehicleUnavailable,
-  onLinkDuplicate,
+  onCommitDuplicate,
 }: FieldIntakeModalProps) {
   const [rawMessage, setRawMessage] = useState(
     "Prakasam Barrage Bridge is closed due to rising water observed at 09:15."
@@ -43,8 +44,12 @@ export function FieldIntakeModal({
   const [extraction, setExtraction] = useState<IntakeExtractionResult | null>(null);
   const [proposal, setProposal] = useState<ExtractedIntakeProposal | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [vehicleUnavailableConfirmed, setVehicleUnavailableConfirmed] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -52,16 +57,37 @@ export function FieldIntakeModal({
     textareaRef.current?.focus();
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
+      if (e.key === "Tab") {
+        const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]'
+        ) ?? []);
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last?.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first?.focus();
+        }
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       prevFocus?.focus();
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
+
+  function updateMessage(message: string) {
+    setRawMessage(message);
+    setProposal(null);
+    setExtraction(null);
+    setVehicleUnavailableConfirmed(false);
+  }
 
   async function handleExtract(e: React.FormEvent) {
     e.preventDefault();
@@ -86,37 +112,46 @@ export function FieldIntakeModal({
     }
   }
 
-  function handleCommit() {
+  async function handleCommit() {
     if (!proposal) return;
     if (proposal.entityType === "road" && proposal.entityId && proposal.proposedRoadStatus) {
-      onCommitRoadUpdate({
+      const committed = await onCommitRoadUpdate({
         roadId: proposal.entityId,
         status: proposal.proposedRoadStatus,
         sourceLabel,
         observedAt: proposal.observedAt || observedAt,
         details: proposal.summary || rawMessage,
       });
-      onClose();
+      if (committed) onClose();
+      else setError("The update could not be saved. Check the report and current workspace before retrying.");
       return;
     }
-    if (proposal.entityType === "supply_lot" && proposal.entityId) {
-      onCommitStockUpdate({
+    if (proposal.entityType === "supply_lot" && proposal.entityId && proposal.proposedQuantity !== null) {
+      const committed = await onCommitStockUpdate({
         lotId: proposal.entityId,
         usableQuantity: proposal.proposedQuantity ?? undefined,
         status: "confirmed",
         sourceLabel,
       });
-      onClose();
+      if (committed) onClose();
+      else setError("The stock update could not be saved. Check the confirmed quantity before retrying.");
       return;
     }
-    if (proposal.entityType === "vehicle" && proposal.entityId) {
-      onCommitVehicleUnavailable(proposal.entityId);
-      onClose();
+    if (proposal.entityType === "vehicle" && proposal.entityId && vehicleUnavailableConfirmed) {
+      const committed = await onCommitVehicleUnavailable(proposal.entityId);
+      if (committed) onClose();
+      else setError("The vehicle update could not be saved. Check the selected vehicle before retrying.");
       return;
     }
-    if (proposal.entityType === "request" && proposal.duplicateOfRequestId) {
-      onLinkDuplicate("ev-8", proposal.duplicateOfRequestId);
-      onClose();
+    if (proposal.entityType === "request" && proposal.entityId) {
+      const committed = await onCommitDuplicate({
+        targetRequestId: proposal.entityId,
+        sourceLabel,
+        observedAt: proposal.observedAt || observedAt,
+        details: rawMessage,
+      });
+      if (committed) onClose();
+      else setError("The duplicate report could not be saved. Check the selected request before retrying.");
       return;
     }
     setError("Please select a valid target entity and status before committing.");
@@ -124,6 +159,7 @@ export function FieldIntakeModal({
 
   return (
     <div
+      ref={dialogRef}
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
@@ -152,7 +188,7 @@ export function FieldIntakeModal({
               ref={textareaRef}
               rows={3}
               value={rawMessage}
-              onChange={(e) => setRawMessage(e.target.value)}
+              onChange={(event) => updateMessage(event.target.value)}
               required
             />
           </div>
@@ -188,7 +224,7 @@ export function FieldIntakeModal({
               type="button"
               className="btn btn-sm"
               onClick={() =>
-                setRawMessage("AP-16 Heavy Relief Truck veh-1 had a mechanical breakdown and is unavailable.")
+                updateMessage("AP-16 Heavy Relief Truck veh-1 had a mechanical breakdown and is unavailable.")
               }
             >
               Sample: Truck Breakdown
@@ -197,7 +233,7 @@ export function FieldIntakeModal({
               type="button"
               className="btn btn-sm"
               onClick={() =>
-                setRawMessage("Mangalagiri Co-op confirmed 90 water cases ready for dispatch.")
+                updateMessage("Mangalagiri Co-op confirmed 90 water cases ready for dispatch.")
               }
             >
               Sample: Confirm Mangalagiri Stock
@@ -243,6 +279,8 @@ export function FieldIntakeModal({
                     setProposal({
                       ...proposal,
                       entityType: e.target.value as ExtractedIntakeProposal["entityType"],
+                      entityId: null,
+                      duplicateOfRequestId: null,
                     })
                   }
                 >
@@ -318,20 +356,31 @@ export function FieldIntakeModal({
                   id="prop-lot-qty"
                   type="number"
                   min={0}
-                  value={proposal.proposedQuantity ?? 0}
+                  value={proposal.proposedQuantity ?? ""}
                   onChange={(e) =>
                     setProposal({
                       ...proposal,
-                      proposedQuantity: Number(e.target.value),
+                      proposedQuantity: e.target.value === "" ? null : Number(e.target.value),
                     })
                   }
                 />
               </div>
             )}
 
+            {proposal.entityType === "vehicle" && (
+              <label>
+                <input type="checkbox" checked={vehicleUnavailableConfirmed} onChange={(event) => setVehicleUnavailableConfirmed(event.target.checked)} />
+                I verified that the selected vehicle is unavailable.
+              </label>
+            )}
+
+            {proposal.entityType === "request" && (
+              <p>Confirm that this message repeats the selected existing request. The report will be saved with its source and observation time.</p>
+            )}
+
             <div className="toolbar" style={{ marginTop: "10px" }}>
               <button type="button" className="btn btn-primary" onClick={handleCommit}>
-                Commit Verified Update (Increments Revision)
+                Commit Verified Report
               </button>
             </div>
           </div>
