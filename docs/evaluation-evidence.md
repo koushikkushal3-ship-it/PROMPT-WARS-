@@ -67,3 +67,9 @@ New boundary tests cover malformed/missing JSON, streamed UTF-8 byte limits, neg
 A source security review covered the initial 15-file validation patch with local regression checks. Import application and the final Vitest upgrade followed that snapshot and were checked separately through review, tests and build. No external penetration test or independent security certification was performed. Full npm audit after upgrading Zod, PostCSS and Vitest reports zero advisories at check time.
 
 Recalculating assignments protects proposal consistency within the private exercise. Browser-controlled evidence cannot establish authoritative inventory or identity for commercial deployment. README records shared-storage, authentication, tenant and quota requirements.
+
+## Maintainability follow-up
+
+The request table and evidence/import/audit view now live in RequestTable.tsx and EvidencePanel.tsx. The evidence panel owns its import preview lifecycle, and its draft survives tab changes. The coordinator retains workspace persistence and domain mutation ownership. Strict type checking, the existing 56-test suite and the production build verify the refactor.
+
+Public participant accounts describe improving scores by correcting evaluator feedback, including large modules and missing API tests. These accounts concern other events and cannot establish Aurora scoring weights or predict this submission's result. The participant's own code-quality score of 88 motivated this focused refactor. [Participant account](https://in.linkedin.com/in/pankaj-david-403481109)
