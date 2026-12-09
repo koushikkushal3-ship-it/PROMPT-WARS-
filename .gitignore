@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Next.js build output
+.next/
+out/
+
+# Environment files (never commit secrets)
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Local data, logs, and test artifacts
+data/
+coverage/
+*.log
+*.tsbuildinfo
+next-env.d.ts
+*.tgz
+*.zip
